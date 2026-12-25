@@ -27,7 +27,26 @@
   <section class="scatola">
     <h2>Fai partire la musica tu</h2>
     <p class="piccolo">Crea la stanza su questo telefono: la musica uscirà da qui (collegalo a una cassa).</p>
-    <button class="btn primario" data-azione="crea">Crea una stanza</button>
+    <p class="piccolo">Musica da:</p>
+    <div class="riga">
+      <button class="btn mini" data-azione="fonte" data-fonte="youtube">YouTube (gratis)</button>
+      <button class="btn mini" data-azione="fonte" data-fonte="spotify">Spotify Premium</button>
+    </div>
+    <div id="spotify" class="spotify" hidden>
+      <p class="piccolo" id="sp-stato"></p>
+      <details id="sp-config">
+        <summary>Prima volta? Configura Spotify (5 minuti)</summary>
+        <ol class="piccolo">
+          <li>Apri <b>developer.spotify.com/dashboard</b> e accedi con il tuo account Spotify Premium.</li>
+          <li>Premi <b>Create app</b>. Nome e descrizione a piacere. In <b>Redirect URIs</b> incolla esattamente:<br><code id="sp-redirect"></code></li>
+          <li>Spunta <b>Web API</b>, accetta le condizioni e salva.</li>
+          <li>Copia il <b>Client ID</b> dell'app e incollalo qui sotto.</li>
+        </ol>
+        <label class="campo">Client ID<input id="sp-client" autocomplete="off" spellcheck="false"></label>
+      </details>
+      <button class="btn pieno" data-azione="sp-collega">Collega Spotify</button>
+    </div>
+    <button class="btn primario pieno" data-azione="crea">Crea una stanza</button>
   </section>
   <section class="scatola">
     <h2>Entra in una stanza</h2>
@@ -63,7 +82,8 @@
     <li>Ognuno parte con una carta scoperta e 2 gettoni 🪙.</li>
     <li>Al tuo turno ascolti la canzone e scegli dove metterla nella tua linea del tempo (prima, tra o dopo le carte che hai). Poi conferma.</li>
     <li>Gli altri hanno 15 secondi per <b>sfidarti</b>: pagano 1 gettone e scelgono un altro punto. Se sbagli tu e ha ragione chi ti sfida, la carta va a lui.</li>
-    <li>Se indovini il punto, la carta resta a te. Se dici ad alta voce anche titolo e artista giusti, prendi 1 gettone (massimo 5).</li>
+    <li>Se indovini il punto, la carta resta a te.</li>
+    <li>Mentre la canzone suona, chiunque può dire ad alta voce titolo e artista: chi li indovina prende 1 gettone (massimo 5), anche se non è il suo turno.</li>
     <li>Con 1 gettone puoi anche saltare una canzone che non ti piace.</li>
     <li>Vince chi arriva per primo al numero di carte scelto.</li>
   </ol>

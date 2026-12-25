@@ -153,3 +153,10 @@ dialog {
 }
 dialog::backdrop { background: rgba(0, 0, 0, .6); }
 dialog li { margin-bottom: .5rem; line-height: 1.35; }
+
+.spotify { margin-top: .6rem; }
+.spotify code { display: inline-block; margin-top: .3rem; padding: .2rem .4rem; border-radius: 6px; background: #120a24; color: var(--accento); word-break: break-all; user-select: all; }
+.spotify summary { cursor: pointer; color: var(--accento); font-size: .9rem; }
+.musica.sp .schermo #yt { display: none; }
+.bonus .riga .btn { flex: 0 1 auto; }
+.bonus .btn.mini { padding: .6rem .9rem; font-size: 1rem; }

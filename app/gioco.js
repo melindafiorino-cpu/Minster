@@ -92,7 +92,7 @@
       hostPid: mioPid, fase: 'lobby', obiettivo: 10, turno: 0,
       giocatori: [{ pid: mioPid, nome, carte: [], gettoni: GETTONI_INIZIALI, online: true }],
       mazzo: [], carta: null, contatore: 0,
-      posizione: null, sfide: [], passati: [], sfidaFine: 0, esito: null, bonusPreso: false,
+      posizione: null, sfide: [], passati: [], sfidaFine: 0, esito: null, bonus: [],
     };
   }
 
@@ -120,7 +120,7 @@
   function nuovaCarta() {
     S.carta = pesca();
     S.contatore++;
-    Object.assign(S, { fase: 'ascolto', posizione: null, sfide: [], passati: [], esito: null, bonusPreso: false });
+    Object.assign(S, { fase: 'ascolto', posizione: null, sfide: [], passati: [], esito: null, bonus: [] });
   }
 
   function avvia() {
@@ -227,11 +227,14 @@
         if (!S.passati.includes(pid)) S.passati.push(pid);
         controllaFineSfida();
         break;
-      case 'indovinato':
-        if (S.fase !== 'rivelazione' || g !== a || S.bonusPreso) return;
-        S.bonusPreso = true;
-        g.gettoni = Math.min(MAX_GETTONI, g.gettoni + 1);
+      case 'bonus': { // chiunque può segnare chi ha indovinato titolo e artista (un tocco dà, un altro toglie)
+        const t = trova(d.pid);
+        if (S.fase !== 'rivelazione' || !t) return;
+        S.bonus = S.bonus || [];
+        if (S.bonus.includes(t.pid)) { S.bonus = S.bonus.filter((x) => x !== t.pid); t.gettoni = Math.max(0, t.gettoni - 1); }
+        else if (t.gettoni < MAX_GETTONI) { S.bonus.push(t.pid); t.gettoni++; }
         break;
+      }
       case 'prossimo':
         if (S.fase !== 'rivelazione' || (g !== a && !host)) return;
         prossimoTurno();
@@ -260,7 +263,7 @@
       giocatori: S.giocatori.map((g) => ({ pid: g.pid, nome: g.nome, gettoni: g.gettoni, online: g.online, carte: g.carte.map(carta) })),
       posizione: S.posizione, sfide: S.sfide, passati: S.passati,
       restante: S.fase === 'sfida' ? Math.max(0, Math.ceil((S.sfidaFine - Date.now()) / 1000)) : 0,
-      esito: S.esito, bonusPreso: S.bonusPreso, vincitori: S.vincitori || null,
+      esito: S.esito, bonus: S.bonus || [], vincitori: S.vincitori || null,
       carta: scoperta && S.carta != null ? carta(S.carta) : null,
     };
   }
@@ -293,7 +296,9 @@
     }
     apriGioco();
     $('#musica').hidden = false;
-    caricaYouTube();
+    musica = fonte;
+    if (musica === 'spotify') { $('#musica').classList.add('sp'); $('#musica-stato').textContent = 'Spotify'; }
+    else caricaYouTube();
     apriPeerHost(salvato ? 0 : -1);
     if (S.fase === 'sfida') avviaTimerSfida();
     aggiorna();
@@ -387,6 +392,7 @@
   }
 
   function musicaSegui() {
+    if (musica === 'spotify') return spSegui();
     if (!ytPronto || !S) return;
     if (S.fase === 'lobby' || S.fase === 'fine') {
       if (cartaCaricata != null) { yt.stopVideo(); cartaCaricata = null; }
@@ -397,6 +403,165 @@
       yt.cueVideoById({ videoId: C[S.carta].yt, startSeconds: PARTENZA_SEC });
       $('#musica-stato').textContent = 'Nuova canzone: premi Suona';
     }
+  }
+
+  /* ---------------- HOST: musica da Spotify (serve Premium) ---------------- */
+  // Il sito comanda l'app Spotify (sul telefono o su una cassa Spotify Connect) tramite le API di Spotify.
+
+  const SP_REDIRECT = location.origin + location.pathname;
+  const SP_TOKEN_URL = 'https://accounts.spotify.com/api/token';
+  let fonte = localStorage.getItem('cae-fonte') === 'spotify' ? 'spotify' : 'youtube'; // scelta sulla pagina iniziale
+  let musica = null; // fonte usata nella partita in corso
+  const spUri = new Map(); // canzone -> brano Spotify trovato (o null)
+
+  const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const spCollegato = () => !!localStorage.getItem('cae-sp-token');
+
+  async function spCollega() {
+    const id = ($('#sp-client').value.trim() || localStorage.getItem('cae-sp-client') || '');
+    if (!/^[0-9a-f]{32}$/i.test(id)) { $('#sp-config').open = true; toast('Incolla il Client ID della tua app Spotify (32 caratteri)'); return; }
+    if (!window.crypto || !crypto.subtle) { toast('Spotify funziona solo dal sito online (https)'); return; }
+    localStorage.setItem('cae-sp-client', id);
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+    localStorage.setItem('cae-sp-verifier', verifier);
+    const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+    location.href = 'https://accounts.spotify.com/authorize?' + new URLSearchParams({
+      client_id: id, response_type: 'code', redirect_uri: SP_REDIRECT, code_challenge_method: 'S256',
+      code_challenge: challenge, scope: 'user-modify-playback-state user-read-playback-state',
+    });
+  }
+
+  async function spSalvaToken(r) {
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error_description || j.error || r.status);
+    const vecchio = JSON.parse(localStorage.getItem('cae-sp-token') || '{}');
+    localStorage.setItem('cae-sp-token', JSON.stringify({ access: j.access_token, refresh: j.refresh_token || vecchio.refresh, exp: Date.now() + j.expires_in * 1000 }));
+  }
+
+  // Ritorno dalla pagina di accesso di Spotify (?code=...)
+  async function spRitorno() {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('code') && !q.has('error')) return;
+    history.replaceState(null, '', location.pathname);
+    if (q.has('error')) { toast('Collegamento a Spotify annullato'); return; }
+    try {
+      await spSalvaToken(await fetch(SP_TOKEN_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_id: localStorage.getItem('cae-sp-client'), grant_type: 'authorization_code', code: q.get('code'), redirect_uri: SP_REDIRECT, code_verifier: localStorage.getItem('cae-sp-verifier') }),
+      }));
+      fonte = 'spotify';
+      localStorage.setItem('cae-fonte', fonte);
+      toast('Spotify collegato ✓');
+    } catch (e) { toast('Errore Spotify: ' + e.message, 7000); }
+  }
+
+  async function spToken() {
+    const t = JSON.parse(localStorage.getItem('cae-sp-token') || 'null');
+    if (!t) return null;
+    if (Date.now() < t.exp - 60000) return t.access;
+    try {
+      await spSalvaToken(await fetch(SP_TOKEN_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: localStorage.getItem('cae-sp-client') }),
+      }));
+      return JSON.parse(localStorage.getItem('cae-sp-token')).access;
+    } catch (e) { localStorage.removeItem('cae-sp-token'); return null; }
+  }
+
+  async function sp(metodo, percorso, corpo) {
+    const tok = await spToken();
+    if (!tok) { toast('Spotify non è più collegato: ricollegalo dalla pagina iniziale', 7000); return { status: 401, ok: false }; }
+    try {
+      return await fetch('https://api.spotify.com/v1' + percorso, {
+        method: metodo,
+        headers: Object.assign({ Authorization: 'Bearer ' + tok }, corpo ? { 'Content-Type': 'application/json' } : {}),
+        body: corpo ? JSON.stringify(corpo) : undefined,
+      });
+    } catch (e) { return { status: 0, ok: false }; }
+  }
+
+  async function spCerca(i) {
+    if (spUri.has(i)) return spUri.get(i);
+    const c = C[i];
+    // "Elton John (Il re leone)" -> "Elton John"; "Brad Kane & Lea Salonga" -> "Brad Kane"
+    const artista = c.artista.replace(/\([^)]*\)/g, '').replace(/^Cast di /, '').split(/ feat\. | & |, /)[0].trim();
+    const titolo = c.titolo.replace(/\([^)]*\)/g, '').trim() || c.titolo;
+    const film = (c.artista.match(/\(([^)]*)\)/) || [])[1];
+    let uri = null;
+    for (const q of [`track:${titolo} artist:${artista}`, `${artista} ${titolo}`, film ? `${titolo} ${film}` : titolo]) {
+      const r = await sp('GET', '/search?' + new URLSearchParams({ q, type: 'track', limit: '5', market: 'from_token' }));
+      if (r.status === 401) return null; // non salvare: il problema è il collegamento, non la canzone
+      if (!r.ok) continue;
+      const t = ((await r.json()).tracks || { items: [] }).items[0];
+      if (t) { uri = t.uri; break; }
+    }
+    spUri.set(i, uri);
+    return uri;
+  }
+
+  function spStato(suona, testo) {
+    inPlay = suona;
+    $('#disco').classList.toggle('gira', suona);
+    $('#musica-stato').textContent = testo;
+  }
+
+  function spCanzoneMancante(i) {
+    if (S.carta === i && S.fase === 'ascolto') {
+      avvisaTutti('Canzone non trovata su Spotify: ne pesco un’altra');
+      nuovaCarta();
+      aggiorna();
+    }
+  }
+
+  function spSegui() {
+    if (!S) return;
+    if (S.fase === 'lobby' || S.fase === 'fine') {
+      if (inPlay) { sp('PUT', '/me/player/pause'); spStato(false, 'Spotify'); }
+      cartaCaricata = null;
+      return;
+    }
+    if (S.carta !== cartaCaricata) {
+      const i = cartaCaricata = S.carta;
+      if (inPlay) sp('PUT', '/me/player/pause');
+      spStato(false, 'Nuova canzone: premi Suona');
+      spCerca(i).then((uri) => { if (uri === null && spUri.has(i)) spCanzoneMancante(i); });
+    }
+  }
+
+  async function spSuona() {
+    const i = S.carta;
+    if (i == null || S.fase === 'lobby' || S.fase === 'fine') return;
+    spStato(false, 'Carico…');
+    const uri = await spCerca(i);
+    if (!uri) { spStato(false, 'Spotify'); if (spUri.has(i)) spCanzoneMancante(i); return; }
+    const corpo = { uris: [uri], position_ms: PARTENZA_SEC * 1000 };
+    let r = await sp('PUT', '/me/player/play', corpo);
+    if (r.status === 404) { // nessun dispositivo attivo: provo con quelli disponibili
+      const d = await sp('GET', '/me/player/devices');
+      const lista = d.ok ? (await d.json()).devices : [];
+      const dev = lista.find((x) => x.is_active) || lista.find((x) => x.type === 'Smartphone') || lista[0];
+      if (!dev) {
+        spStato(false, 'Nessun dispositivo');
+        toast('Apri l’app Spotify (su questo telefono o sulla cassa), fai partire una canzone qualsiasi, torna qui e premi di nuovo Suona.', 9000);
+        return;
+      }
+      r = await sp('PUT', '/me/player/play?device_id=' + encodeURIComponent(dev.id), corpo);
+    }
+    if (r.ok) spStato(true, 'In riproduzione');
+    else if (r.status === 403) { spStato(false, 'Spotify'); toast('Spotify non permette la riproduzione: serve un account Premium', 7000); }
+    else if (r.status !== 401) { spStato(false, 'Spotify'); toast('Spotify non risponde (errore ' + r.status + '). Riprova.'); }
+  }
+
+  function homeFonte() {
+    document.querySelectorAll('[data-azione="fonte"]').forEach((b) => b.classList.toggle('primario', b.dataset.fonte === fonte));
+    $('#spotify').hidden = fonte !== 'spotify';
+    $('#sp-redirect').textContent = SP_REDIRECT;
+    $('#sp-client').value = localStorage.getItem('cae-sp-client') || '';
+    $('#sp-config').open = !localStorage.getItem('cae-sp-client');
+    $('#sp-stato').textContent = spCollegato()
+      ? '✅ Spotify collegato. Tieni aperta l’app Spotify su questo telefono o su una cassa. Attenzione: l’app Spotify mostra il titolo, non sbirciare!'
+      : 'Serve un account Spotify Premium. Collegalo una volta sola e resta collegato.';
+    document.querySelector('[data-azione="sp-collega"]').textContent = spCollegato() ? 'Ricollega Spotify' : 'Collega Spotify';
   }
 
   async function mantieniSchermoAcceso() {
@@ -578,11 +743,15 @@
     else esito = `<div class="esito ko">❌ Sbagliato! La carta va scartata</div>`;
     const carte = a.carte;
     const idx = V.esito.ok ? a.carte.findIndex((x) => x.y === c.y && x.t === c.t) : -1;
-    const me = io();
     return `
       <div class="svelata"><div class="anno">${c.y}</div><div class="titolo">${esc(c.t)}</div><div>${esc(c.a)}</div></div>
       ${esito}
-      ${mio && !V.bonusPreso && me.gettoni < MAX_GETTONI ? '<button class="btn pieno" data-azione="indovinato">🎤 Ho detto titolo e artista giusti: +1 🪙</button>' : ''}
+      <section class="scatola bonus"><h2>🎤 Chi ha indovinato titolo e artista?</h2>
+        <p class="piccolo">Tocca il nome per dare 1 🪙 (massimo ${MAX_GETTONI}). Tocca di nuovo per toglierlo.</p>
+        <div class="riga">${V.giocatori.map((g) => {
+          const dato = V.bonus.includes(g.pid);
+          return `<button class="btn mini ${dato ? 'primario' : ''}" data-azione="bonus" data-pid="${esc(g.pid)}" ${!dato && g.gettoni >= MAX_GETTONI ? 'disabled' : ''}>${dato ? '✓ ' : ''}${esc(g.nome)}</button>`;
+        }).join('')}</div></section>
       ${mio || host ? '<button class="btn primario pieno" data-azione="prossimo">Prossimo turno ➜</button>' : `<p class="piccolo" style="text-align:center">Aspetta che ${esc(a.nome)} passi al prossimo turno.</p>`}
       <h2 style="margin-top:1rem">Linea del tempo di ${esc(a.nome)}</h2>
       ${lineaHTML(carte, { evidenzia: idx })}`;
@@ -615,8 +784,19 @@
     switch (az) {
       case 'regole': $('#regole').showModal(); break;
       case 'chiudi-regole': $('#regole').close(); break;
-      case 'crea': { const n = nomeInserito(); if (n) creaStanza(n); break; }
-      case 'riprendi': creaStanza(null, JSON.parse(localStorage.getItem('cae-host'))); break;
+      case 'crea': {
+        const n = nomeInserito();
+        if (!n) break;
+        if (fonte === 'spotify' && !spCollegato()) { toast('Collega prima Spotify, oppure scegli YouTube'); break; }
+        creaStanza(n);
+        break;
+      }
+      case 'riprendi':
+        if (fonte === 'spotify' && !spCollegato()) { toast('Collega prima Spotify, oppure scegli YouTube'); break; }
+        creaStanza(null, JSON.parse(localStorage.getItem('cae-host')));
+        break;
+      case 'fonte': fonte = el.dataset.fonte; localStorage.setItem('cae-fonte', fonte); homeFonte(); break;
+      case 'sp-collega': spCollega(); break;
       case 'entra': {
         const n = nomeInserito();
         const c = $('#codice').value.trim().toUpperCase();
@@ -631,13 +811,23 @@
         else { try { await navigator.clipboard.writeText(link); toast('Link copiato'); } catch (e) { prompt('Copia questo link', link); } }
         break;
       }
-      case 'play': if (yt && ytPronto) yt.playVideo(); break;
-      case 'pausa': if (yt && ytPronto) yt.pauseVideo(); break;
-      case 'daccapo': if (yt && ytPronto) { yt.seekTo(PARTENZA_SEC, true); yt.playVideo(); } break;
+      case 'play':
+        if (musica === 'spotify') spSuona();
+        else if (yt && ytPronto) yt.playVideo();
+        break;
+      case 'pausa':
+        if (musica === 'spotify') { sp('PUT', '/me/player/pause'); spStato(false, 'In pausa'); }
+        else if (yt && ytPronto) yt.pauseVideo();
+        break;
+      case 'daccapo':
+        if (musica === 'spotify') spSuona();
+        else if (yt && ytPronto) { yt.seekTo(PARTENZA_SEC, true); yt.playVideo(); }
+        break;
       case 'slot': selSlot = Number(el.dataset.slot); render(); break;
       case 'inizia': fai({ tipo: 'inizia', obiettivo: Number($('#obiettivo').value) }); break;
       case 'conferma': if (selSlot != null) fai({ tipo: 'conferma', slot: selSlot }); break;
       case 'sfida': if (selSlot != null) fai({ tipo: 'sfida', slot: selSlot }); break;
+      case 'bonus': fai({ tipo: 'bonus', pid: el.dataset.pid }); break;
       case 'rimuovi': if (confirm('Togliere questo giocatore dalla partita?')) fai({ tipo: 'rimuovi', pid: el.dataset.pid }); break;
       default: fai({ tipo: az });
     }
@@ -654,6 +844,8 @@
 
   /* ---------------- Avvio ---------------- */
 
+  homeFonte();
+  spRitorno().then(homeFonte);
   $('#nome').value = localStorage.getItem('cae-nome') || '';
   const dallUrl = new URLSearchParams(location.search).get('stanza');
   $('#codice').value = (dallUrl || '').toUpperCase().slice(0, 4);
