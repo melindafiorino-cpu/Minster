@@ -468,15 +468,38 @@
     } catch (e) { localStorage.removeItem('cae-sp-token'); return null; }
   }
 
+  let spPausaFino = Number(localStorage.getItem('cae-sp-pausa')) || 0; // Spotify ha chiesto di aspettare fino a questo momento
+
+  function spAttesaTesto() {
+    const min = Math.ceil((spPausaFino - Date.now()) / 60000);
+    return min <= 1 ? 'meno di un minuto' : min < 120 ? `${min} minuti` : `circa ${Math.round(min / 60)} ore`;
+  }
+
   async function sp(metodo, percorso, corpo) {
+    if (Date.now() < spPausaFino) {
+      toast(`Spotify ha chiesto di aspettare ancora ${spAttesaTesto()} prima di nuove richieste. Nel frattempo puoi giocare con YouTube.`, 9000);
+      return { status: 429, ok: false, attesa: true };
+    }
     const tok = await spToken();
     if (!tok) { toast('Spotify non è più collegato: ricollegalo dalla pagina iniziale', 7000); return { status: 401, ok: false }; }
     try {
-      return await fetch('https://api.spotify.com/v1' + percorso, {
+      const r = await fetch('https://api.spotify.com/v1' + percorso, {
         method: metodo,
         headers: Object.assign({ Authorization: 'Bearer ' + tok }, corpo ? { 'Content-Type': 'application/json' } : {}),
         body: corpo ? JSON.stringify(corpo) : undefined,
       });
+      if (r.status === 429) {
+        const sec = Number(r.headers.get('Retry-After')) || 60;
+        spPausaFino = Date.now() + sec * 1000;
+        localStorage.setItem('cae-sp-pausa', String(spPausaFino));
+        let motivo = '';
+        try { motivo = ((await r.json()).error || {}).reason || ''; } catch (e) { /* nessun dettaglio */ }
+        toast(motivo === 'QUOTA_EXCEEDED'
+          ? `Hai finito le richieste a Spotify disponibili per ora. Riprova tra ${spAttesaTesto()}; intanto puoi giocare con YouTube.`
+          : `Troppe richieste a Spotify: riprova tra ${spAttesaTesto()}. Intanto puoi giocare con YouTube.`, 10000);
+        return { status: 429, ok: false, attesa: true };
+      }
+      return r;
     } catch (e) { return { status: 0, ok: false }; }
   }
 
@@ -491,7 +514,7 @@
     for (const q of [`track:${titolo} artist:${artista}`, `${artista} ${titolo}`, film ? `${titolo} ${film}` : titolo]) {
       // Niente "market=from_token": dal 2026 Spotify non lo gestisce più bene; vale comunque il paese dell'account.
       const r = await sp('GET', '/search?' + new URLSearchParams({ q, type: 'track', limit: '5' }));
-      if (r.status === 401) return undefined;
+      if (r.status === 401 || r.attesa) return undefined;
       if (!r.ok) { errore = r.status; continue; }
       risposte++;
       const t = (((await r.json()).tracks || {}).items || []).find((x) => x && x.uri);
@@ -501,7 +524,6 @@
     // Spotify ha dato errore: non è colpa della canzone, lo dico e non la scarto
     const spiegazioni = {
       403: 'Spotify rifiuta il tuo account: nella dashboard dell’app apri Settings → User Management e aggiungi nome ed email del tuo account Spotify, poi ricollega Spotify.',
-      429: 'Troppe richieste a Spotify: aspetta un minuto e riprova.',
       400: 'Spotify non accetta la ricerca (errore 400).',
     };
     toast(spiegazioni[errore] || `Spotify non risponde (errore ${errore || 'di rete'}). Riprova.`, 9000);
@@ -514,8 +536,14 @@
     $('#musica-stato').textContent = testo;
   }
 
+  let spSaltiDiFila = 0;
   function spCanzoneMancante(i) {
     if (S.carta === i && S.fase === 'ascolto') {
+      if (++spSaltiDiFila > 3) { // evita di consumare le richieste di Spotify pescando a raffica
+        toast('Spotify non trova diverse canzoni di fila. Premi ▶ Suona per riprovare o gioca con YouTube.', 9000);
+        spSaltiDiFila = 0;
+        return;
+      }
       avvisaTutti('Canzone non trovata su Spotify: ne pesco un’altra');
       nuovaCarta();
       aggiorna();
@@ -556,9 +584,10 @@
       }
       r = await sp('PUT', '/me/player/play?device_id=' + encodeURIComponent(dev.id), corpo);
     }
-    if (r.ok) spStato(true, 'In riproduzione');
+    if (r.ok) { spSaltiDiFila = 0; spStato(true, 'In riproduzione'); }
     else if (r.status === 403) { spStato(false, 'Spotify'); toast('Spotify non permette la riproduzione: serve un account Premium', 7000); }
-    else if (r.status !== 401) { spStato(false, 'Spotify'); toast('Spotify non risponde (errore ' + r.status + '). Riprova.'); }
+    else if (r.attesa || r.status === 401) spStato(false, 'Spotify');
+    else { spStato(false, 'Spotify'); toast('Spotify non risponde (errore ' + r.status + '). Riprova.'); }
   }
 
   function homeFonte() {
