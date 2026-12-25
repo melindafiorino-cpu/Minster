@@ -487,16 +487,25 @@
     const artista = c.artista.replace(/\([^)]*\)/g, '').replace(/^Cast di /, '').split(/ feat\. | & |, /)[0].trim();
     const titolo = c.titolo.replace(/\([^)]*\)/g, '').trim() || c.titolo;
     const film = (c.artista.match(/\(([^)]*)\)/) || [])[1];
-    let uri = null;
+    let risposte = 0, errore = 0;
     for (const q of [`track:${titolo} artist:${artista}`, `${artista} ${titolo}`, film ? `${titolo} ${film}` : titolo]) {
-      const r = await sp('GET', '/search?' + new URLSearchParams({ q, type: 'track', limit: '5', market: 'from_token' }));
-      if (r.status === 401) return null; // non salvare: il problema è il collegamento, non la canzone
-      if (!r.ok) continue;
-      const t = ((await r.json()).tracks || { items: [] }).items[0];
-      if (t) { uri = t.uri; break; }
+      // Niente "market=from_token": dal 2026 Spotify non lo gestisce più bene; vale comunque il paese dell'account.
+      const r = await sp('GET', '/search?' + new URLSearchParams({ q, type: 'track', limit: '5' }));
+      if (r.status === 401) return undefined;
+      if (!r.ok) { errore = r.status; continue; }
+      risposte++;
+      const t = (((await r.json()).tracks || {}).items || []).find((x) => x && x.uri);
+      if (t) { spUri.set(i, t.uri); return t.uri; }
     }
-    spUri.set(i, uri);
-    return uri;
+    if (risposte) { spUri.set(i, null); return null; } // Spotify ha risposto ma la canzone non c'è
+    // Spotify ha dato errore: non è colpa della canzone, lo dico e non la scarto
+    const spiegazioni = {
+      403: 'Spotify rifiuta il tuo account: nella dashboard dell’app apri Settings → User Management e aggiungi nome ed email del tuo account Spotify, poi ricollega Spotify.',
+      429: 'Troppe richieste a Spotify: aspetta un minuto e riprova.',
+      400: 'Spotify non accetta la ricerca (errore 400).',
+    };
+    toast(spiegazioni[errore] || `Spotify non risponde (errore ${errore || 'di rete'}). Riprova.`, 9000);
+    return undefined;
   }
 
   function spStato(suona, testo) {
