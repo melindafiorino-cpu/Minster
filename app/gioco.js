@@ -109,10 +109,17 @@
     g.carte.splice(k, 0, i);
   }
 
+  // Con Spotify si usano solo le canzoni di cui conosciamo già il codice Spotify:
+  // così il gioco non deve cercarle (la ricerca di Spotify ha un limite di richieste).
+  function indiciGiocabili() {
+    const tutte = C.map((_, i) => i);
+    return musica === 'spotify' ? tutte.filter((i) => C[i].sp) : tutte;
+  }
+
   function pesca() {
     if (!S.mazzo.length) {
       const usate = new Set(S.giocatori.flatMap((g) => g.carte));
-      S.mazzo = mescola(C.map((_, i) => i).filter((i) => !usate.has(i)));
+      S.mazzo = mescola(indiciGiocabili().filter((i) => !usate.has(i)));
     }
     return S.mazzo.pop();
   }
@@ -124,7 +131,7 @@
   }
 
   function avvia() {
-    S.mazzo = mescola(C.map((_, i) => i));
+    S.mazzo = mescola(indiciGiocabili());
     S.giocatori.forEach((g) => { g.carte = [S.mazzo.pop()]; g.gettoni = GETTONI_INIZIALI; });
     S.turno = Math.floor(Math.random() * S.giocatori.length);
     S.vincitori = null;
@@ -504,6 +511,7 @@
   }
 
   async function spCerca(i) {
+    if (C[i].sp) return 'spotify:track:' + C[i].sp;
     if (spUri.has(i)) return spUri.get(i);
     const c = C[i];
     // "Elton John (Il re leone)" -> "Elton John"; "Brad Kane & Lea Salonga" -> "Brad Kane"
