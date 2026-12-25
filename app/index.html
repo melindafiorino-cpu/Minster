@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b1033">
+<title>Che anno era?</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="barra">
+  <div class="logo">🎵 Che anno era?</div>
+  <div id="rete" class="rete" hidden></div>
+  <button class="link" data-azione="regole">Regole</button>
+</header>
+
+<!-- Schermata iniziale -->
+<main id="home" class="pagina">
+  <div class="intro">
+    <div class="disco grande"></div>
+    <p>Ascolta la canzone e mettila nel punto giusto della tua linea del tempo. Vince chi arriva per primo al numero di carte stabilito.</p>
+  </div>
+  <label class="campo">Il tuo nome
+    <input id="nome" maxlength="16" autocomplete="nickname" placeholder="Es. Giulia">
+  </label>
+  <div id="riprendi"></div>
+  <section class="scatola">
+    <h2>Fai partire la musica tu</h2>
+    <p class="piccolo">Crea la stanza su questo telefono: la musica uscirà da qui (collegalo a una cassa).</p>
+    <button class="btn primario" data-azione="crea">Crea una stanza</button>
+  </section>
+  <section class="scatola">
+    <h2>Entra in una stanza</h2>
+    <label class="campo">Codice stanza
+      <input id="codice" maxlength="4" autocapitalize="characters" placeholder="ABCD">
+    </label>
+    <button class="btn" data-azione="entra">Entra</button>
+  </section>
+</main>
+
+<!-- Partita -->
+<main id="gioco" class="pagina" hidden>
+  <section id="musica" class="scatola musica" hidden>
+    <div class="schermo">
+      <div id="yt"></div>
+      <div class="copri"><div class="disco" id="disco"></div><span id="musica-stato">Pronta</span></div>
+    </div>
+    <div class="comandi">
+      <button class="btn primario" data-azione="play">▶ Suona</button>
+      <button class="btn" data-azione="pausa">⏸</button>
+      <button class="btn" data-azione="daccapo">↺</button>
+    </div>
+  </section>
+  <div id="contenuto"></div>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<dialog id="regole">
+  <h2>Come si gioca</h2>
+  <ol>
+    <li>Chi crea la stanza fa partire la musica dal suo telefono. Gli altri entrano con il codice.</li>
+    <li>Ognuno parte con una carta scoperta e 2 gettoni 🪙.</li>
+    <li>Al tuo turno ascolti la canzone e scegli dove metterla nella tua linea del tempo (prima, tra o dopo le carte che hai). Poi conferma.</li>
+    <li>Gli altri hanno 15 secondi per <b>sfidarti</b>: pagano 1 gettone e scelgono un altro punto. Se sbagli tu e ha ragione chi ti sfida, la carta va a lui.</li>
+    <li>Se indovini il punto, la carta resta a te. Se dici ad alta voce anche titolo e artista giusti, prendi 1 gettone (massimo 5).</li>
+    <li>Con 1 gettone puoi anche saltare una canzone che non ti piace.</li>
+    <li>Vince chi arriva per primo al numero di carte scelto.</li>
+  </ol>
+  <button class="btn primario" data-azione="chiudi-regole">Ho capito</button>
+</dialog>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="canzoni.js"></script>
+<script src="gioco.js"></script>
+</body>
+</html>
